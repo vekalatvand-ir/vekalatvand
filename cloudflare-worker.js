@@ -77,16 +77,25 @@ export default {
       generationConfig: { temperature: 0.6, maxOutputTokens: 700 },
     };
 
-    const g = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=' + encodeURIComponent(KEY),
-      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }
-    );
+    // مدل‌ها به ترتیب اولویت (1.5-flash بازنشسته شده؛ AQ و AIza هر دو روی مسیر native با ?key= کار می‌کنند)
+    const MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
+    let data = null;
+    let lastStatus = 0;
+    for (const m of MODELS) {
+      try {
+        const g = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent?key=' + encodeURIComponent(KEY),
+          { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY }, body: JSON.stringify(payload) }
+        );
+        lastStatus = g.status;
+        if (g.ok) { data = await g.json(); break; }
+      } catch (e) { lastStatus = 599; }
+    }
 
-    if (!g.ok) {
+    if (!data) {
       // خطای گوگل را لو نده
       return new Response(JSON.stringify({ error: 'هوش مصنوعی فعلا جواب نداد' }), { status: 502, headers });
     }
-    const data = await g.json();
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     if (!text) {
       return new Response(JSON.stringify({ error: 'پاسخ خالی' }), { status: 502, headers });
