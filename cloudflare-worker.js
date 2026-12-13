@@ -81,6 +81,7 @@ export default {
     const MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash'];
     let data = null;
     let lastStatus = 0;
+    let lastErr = '';
     for (const m of MODELS) {
       try {
         const g = await fetch(
@@ -89,12 +90,13 @@ export default {
         );
         lastStatus = g.status;
         if (g.ok) { data = await g.json(); break; }
+        else { try { lastErr = 'model=' + m + ' status=' + g.status + ' ' + (await g.text()).slice(0, 200); } catch (e2) {} }
       } catch (e) { lastStatus = 599; }
     }
 
     if (!data) {
-      // خطای گوگل را لو نده
-      return new Response(JSON.stringify({ error: 'هوش مصنوعی فعلا جواب نداد' }), { status: 502, headers });
+      // حالت دیباگ موقت: کد واقعی گوگل را برگردان تا علت پیدا شود
+      return new Response(JSON.stringify({ error: 'هوش مصنوعی فعلا جواب نداد', debug_status: lastStatus, debug_info: (lastErr || '').slice(0, 300) }), { status: 502, headers });
     }
     const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
     if (!text) {
