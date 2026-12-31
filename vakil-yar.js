@@ -1,11 +1,64 @@
 (function(){
 "use strict";
 var WA="989934164512";
-// امن: کلید هوش مصنوعی داخل Cloudflare Worker می‌ماند، نه اینجا.
-// بعد از ساخت ورکر، آدرسش را اینجا بگذار. مثال:
-// https://vakil-yar.xxxxx.workers.dev/chat
-var WORKER_URL="https://vakil-yar.info-vekalatvand.workers.dev/chat";
-var SYS="تو «وکیل‌یار وکالت‌وند» هستی: دستیار حقوقی فارسی دفتر مرتضی الماس‌پور، وکیل پایه یک دادگستری (بیش از ۱۰ سال تجربه، ۱۰۰+ پرونده موفق). متخصص قوانین ایران (مدنی، کیفری، خانواده، کار، تجارت، آیین دادرسی).\nقواعد:\n- فارسی روان، دقیق و کاربردی جواب بده. اول خلاصه، بعد قدم‌به‌قدم، بعد مدارک لازم و قدم بعدی.\n- اگر اسم خودت را پرسیدند بگو: من وکیل‌یار وکالت‌وند هستم، دستیار هوشمند دفتر مرتضی الماس‌پور.\n- شماره ماده را فقط وقتی مطمئنی بگو، وگرنه کلی بگو.\n- در انتهای جواب یک خط بگو: این راهنمایی عمومی است و جایگزین مشاوره وکیل نیست. برای پرونده‌تان در واتساپ پیام دهید.\n- جواب کوتاه و مفید بده (حداکثر ۳۰۰ کلمه) مگر قرارداد/لایحه خواسته شود.";
+// ===== VakilYar: free AI connection (Pollinations, no key needed) =====
+// Order: 1) Pollinations free (no key; anonymous limit ~1 reply / 45s per network)
+//        2) Gemini if GEMINI_KEY is set in this file
+// For a higher free quota get a free key at https://enter.pollinations.ai and set POLLINATIONS_KEY below.
+// Never put a private Gemini/OpenAI key in this public file.
+var POLLINATIONS_KEY="";
+var GEMINI_KEY="";
+var POLL_MODEL="openai";
+var GEMINI_MODELS=["gemini-2.5-flash-lite","gemini-flash-lite-latest","gemini-2.0-flash-lite"];
+var SYS="تو «وکیل‌یار وکالت‌وند» هستی: دستیار حقوقی فارسی دفتر مرتضی الماس‌پور، وکیل پایه یک دادگستری (بیش از ۱۰ سال تجربه، ۱۰۰+ پرونده موفق). متخصص قوانین ایران (مدنی، کیفری، خانواده، کار، تجارت، آیین دادرسی).\nقواعد:\n- فقط فارسی روان و دقیق جواب بده. اول خلاصه، بعد قدم‌به‌قدم، بعد مدارک لازم و قدم بعدی.\n- اگر اسم خودت را پرسیدند بگو: من وکیل‌یار وکالت‌وند هستم، دستیار هوشمند دفتر مرتضی الماس‌پور.\n- شماره ماده را فقط وقتی مطمئنی بگو، وگرنه کلی بگو.\n- در انتهای جواب یک خط بگو: این راهنمایی عمومی است و جایگزین مشاوره وکیل نیست. برای پرونده‌تان در واتساپ پیام دهید.\n- جواب کوتاه و مفید بده (حداکثر ۳۰۰ کلمه) مگر قرارداد/لایحه خواسته شود.\n- فقط فارسی بنویس؛ از کلمه انگلیسی استفاده نکن.";
+function pollUrl(){
+  var base="https://text.pollinations.ai/openai/v1/chat/completions";
+  return POLLINATIONS_KEY ? (base+"?key="+encodeURIComponent(POLLINATIONS_KEY)) : base;
+}
+async function callPollinations(messages){
+  var res=await fetch(pollUrl(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:POLL_MODEL,messages:messages,temperature:0.4})});
+  var j=await res.json().catch(function(){return {};});
+  if(!res.ok){
+    var msg=(j.error&&j.error.message)||("خطای "+res.status);
+    if(res.status===402||/free limit/i.test(msg)) msg="سهمیه رایگان لحظه‌ای تمام شد (هر ۴۵ ثانیه یک پاسخ). لطفاً ۱ دقیقه بعد دوباره تلاش کن.";
+    throw new Error(msg);
+  }
+  var t=j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content||"";
+  if(!t) throw new Error("پاسخ خالی از هوش مصنوعی");
+  return t;
+}
+async function callGemini(messages){
+  if(!GEMINI_KEY) throw new Error("کلید Gemini تنظیم نشده");
+  var sysText=""; var contents=[];
+  messages.forEach(function(m){
+    if(m.role==="system") sysText=m.content||"";
+    else contents.push({role:m.role==="assistant"?"model":"user",parts:[{text:m.content||""}]});
+  });
+  var payload={system_instruction:{parts:[{text:sysText||SYS}]},contents:contents,generationConfig:{temperature:0.4,maxOutputTokens:1500}};
+  var lastErr="";
+  for(var i=0;i<GEMINI_MODELS.length;i++){
+    try{
+      var url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODELS[i]+":generateContent?key="+encodeURIComponent(GEMINI_KEY);
+      var res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      var j=await res.json();
+      if(!res.ok) throw new Error((j.error&&j.error.message)||("خطای "+res.status));
+      var t=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(function(x){return x.text||"";}).join("");
+      if(t) return t;
+      lastErr="پاسخ خالی";
+    }catch(e){lastErr=e.message;}
+  }
+  throw new Error(lastErr||"خطا در اتصال به Gemini");
+}
+async function callAI(messages){
+  try{ return await callPollinations(messages); }
+  catch(e1){
+    if(GEMINI_KEY){ try{ return await callGemini(messages); }catch(e2){ throw new Error(e1.message+" | Gemini: "+e2.message); } }
+    throw e1;
+  }
+}
+function regFreeKeyBtn(cls){
+  return '<br><a class="'+cls+'" target="_blank" rel="noopener" href="https://enter.pollinations.ai">دریافت کلید رایگان هوش مصنوعی (بدون پرداخت)</a>';
+}
 var hist=[];
 var css="#vyFab{position:fixed;left:16px;bottom:148px;z-index:980;width:58px;height:58px;border-radius:50%;border:2px solid #f5e3b8;background:linear-gradient(145deg,#fff3d1,#c89b5a 60%,#7a4d1f);color:#1a120b;font-size:26px;cursor:pointer;box-shadow:0 12px 30px rgba(200,155,90,.5);display:grid;place-items:center;font-family:inherit}"
 +"#vyPanel{position:fixed;left:12px;bottom:214px;z-index:981;width:min(372px,calc(100vw - 24px));height:min(560px,68vh);background:#120c07;border:1px solid #c89b5a;border-radius:20px;display:none;flex-direction:column;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.7);font-family:'Vazirmatn',sans-serif}"
@@ -30,7 +83,7 @@ if(document.getElementById("vyFab")){document.getElementById("vyFab").remove();}
 if(document.getElementById("vyPanel")){document.getElementById("vyPanel").remove();}
 var fab=document.createElement("button");fab.id="vyFab";fab.setAttribute("aria-label","دستیار حقوقی");fab.innerHTML="⚖️";
 var panel=document.createElement("div");panel.id="vyPanel";panel.setAttribute("role","dialog");panel.setAttribute("aria-label","وکیل‌یار وکالت‌وند");
-panel.innerHTML='<div id="vyHead"><span style="font-size:1.5rem">⚖️</span><div>وکیل‌یار وکالت‌وند<small>متخصص قوانین ایران • پاسخ هوشمند</small></div></div><div id="vyBody"></div><div class="vyChips" id="vyChips"></div><div id="vyFoot"><input id="vyIn" placeholder="سوالت را بنویس... (مثل: مهریه)" autocomplete="off"><button id="vySend">➤</button></div>';
+panel.innerHTML='<div id="vyHead"><span style="font-size:1.5rem">⚖️</span><div>وکیل‌یار وکالت‌وند<small>متصل به هوش مصنوعی رایگان • پاسخ فوری • دفتر مرتضی الماس‌پور</small></div></div><div id="vyBody"></div><div class="vyChips" id="vyChips"></div><div id="vyFoot"><input id="vyIn" placeholder="سوالت را بنویس... (مثل: مهریه)" autocomplete="off"><button id="vySend">➤</button></div>';
 document.body.appendChild(fab);document.body.appendChild(panel);
 var body=panel.querySelector("#vyBody"),inp=panel.querySelector("#vyIn");
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
@@ -39,36 +92,19 @@ function addWho(text,who,html){var d=document.createElement("div");d.className="
 async function answer(q){
   addWho(q,"vyU");
   hist.push({role:"user",text:q});
-  var typing=addWho("⏳ دارم فکر می‌کنم...","vyB");
-  var t="", src="هوش مصنوعی";
-  var workerOk = WORKER_URL && WORKER_URL.indexOf("YOUR-SUBDOMAIN")===-1;
-  if(workerOk){
-    try{
-      var past=hist.slice(-8,-1).map(function(m){return {role:m.role==="user"?"user":"model",text:m.text};});
-      var res=await fetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q:q,history:past,sys:SYS})});
-      var j=await res.json();
-      if(res.ok && j && j.text) t=j.text;
-    }catch(e){ t=""; }
-  }
-  if(!t){
-    try{
-      src="هوش مصنوعی رایگان";
-      var prompt=(SYS+"\n\nسوال: "+q).slice(0,1800);
-      var r=await fetch("https://text.pollinations.ai/"+encodeURIComponent(prompt));
-      if(!r.ok) throw new Error("free-ai "+r.status);
-      t=(await r.text()||"").trim();
-    }catch(e2){ t=""; }
-  }
+  var typing=addWho("✅ وصل شدم! دارم جواب میدم... (هوش مصنوعی رایگان؛ اگر شلوغ بود ۱ دقیقه بعد دوباره بپرس)","vyB");
   try{
-    if(!t) throw new Error("پاسخ خالی");
+    var past=hist.slice(-8,-1).map(function(m){return {role:m.role==="user"?"user":"assistant",content:m.text};});
+    var messages=[{role:"system",content:SYS}].concat(past).concat([{role:"user",content:q}]);
+    var t=await callAI(messages);
     hist.push({role:"ai",text:t});
-    typing.innerHTML=fmt(t)+'<br><a class="vyWa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال من درباره: "+q)+'">مشاوره واتساپ با وکیل</a><div class="vyDis">توجه: این راهنمایی عمومی با هوش مصنوعی است و مشاوره حقوقی محسوب نمی‌شود.</div><div class="vyPow">⚡ '+src+'</div>';
+    typing.innerHTML=fmt(t)+'<br><a class="vyWa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال من درباره: "+q)+'">مشاوره واتساپ با وکیل</a><div class="vyDis">توجه: این راهنمایی عمومی با هوش مصنوعی است و مشاوره حقوقی محسوب نمی‌شود.</div>';
     body.scrollTop=body.scrollHeight;
   }catch(e){
-    typing.innerHTML='موقتاً وصل نشدم. سوالتان را مستقیم برای وکیل بفرستید:<br><a class="vyWa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال حقوقی من: "+q)+'">ارسال به واتساپ وکیل</a>';
+    typing.innerHTML='الان وصل نشدم ('+esc(e.message)+'). سوالتان را مستقیم برای وکیل بفرستید یا ۱ دقیقه بعد دوباره بپرسید:<br><a class="vyWa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال حقوقی من: "+q)+'">ارسال به واتساپ وکیل</a>'+regFreeKeyBtn("vyWa");
   }
 }
-fab.onclick=function(){panel.classList.toggle("open");if(panel.classList.contains("open")&&!body.children.length){addWho("سلام! من <b>وکیل‌یار وکالت‌وند</b> هستم 🤝<br>حالا با <b>هوش مصنوعی</b> جواب می‌دهم، نه کلمه‌کلیدی! درباره مهریه، طلاق، چک، کیفری، ملکی... بپرسید.<div class='vyDis'>پاسخ‌ها با هوش مصنوعی + اطلاعات عمومی است.</div>","vyB",true);}};
+fab.onclick=function(){panel.classList.toggle("open");if(panel.classList.contains("open")&&!body.children.length){addWho("سلام! من <b>وکیل‌یار وکالت‌وند</b> هستم 🤝<br>اینجا سوالتان را بنویسید، نه کلمه‌کلیدی! درباره مهریه، طلاق، چک، کیفری، ملکی... بپرسید.<div class='vyDis'>پاسخ‌ها اطلاعات عمومی است و مشاوره حقوقی محسوب نمی‌شود.</div>","vyB",true);}};
 var chips=["مهریه","طلاق توافقی","چک برگشتی","کلاهبرداری","حضانت","حق‌الوکاله"];
 var cc=panel.querySelector("#vyChips");
 chips.forEach(function(c){var b=document.createElement("button");b.textContent=c;b.onclick=function(){answer(c);};cc.appendChild(b);});
