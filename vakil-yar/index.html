@@ -204,39 +204,86 @@ footer{border-top:1px solid var(--line);padding:26px 20px;text-align:center;colo
 <a class="fb-wa" href="https://wa.me/989934164512" target="_blank" rel="noopener">مشاوره واتساپ</a>
 </div>
 
-<script src="../vakil-yar.js"></script>
+<!-- دکمه شناور در این صفحه غیرفعال است؛ چت اصلی همین صفحه است -->
 <script>
 (function(){
 var WA="989934164512";
-// امن: کلید Gemini داخل Cloudflare Worker می‌ماند، نه اینجا.
-var WORKER_URL="https://vakil-yar.YOUR-SUBDOMAIN.workers.dev/chat";
-var SYS="تو «وکیل‌یار وکالت‌وند» هستی: دستیار حقوقی فارسی دفتر مرتضی الماس‌پور، وکیل پایه یک دادگستری. متخصص قوانین ایران.\n- فارسی روان، اول خلاصه بعد قدم‌به‌قدم بعد مدارک لازم و قدم بعدی.\n- شماره ماده را فقط وقتی مطمئنی بگو.\n- آخر جواب یک خط: این راهنمایی عمومی است و جایگزین مشاوره وکیل نیست.\n- حداکثر 300 کلمه مگر قرارداد خواسته شود.";
+// ===== VakilYar: free AI connection (Pollinations, no key needed) =====
+// Order: 1) Pollinations free (no key; anonymous limit ~1 reply / 45s per network)
+//        2) Gemini if GEMINI_KEY is set in this file
+// For a higher free quota get a free key at https://enter.pollinations.ai and set POLLINATIONS_KEY below.
+// Never put a private Gemini/OpenAI key in this public file.
+var POLLINATIONS_KEY="";
+var GEMINI_KEY="";
+var POLL_MODEL="openai";
+var GEMINI_MODELS=["gemini-2.5-flash-lite","gemini-flash-lite-latest","gemini-2.0-flash-lite"];
+var SYS="تو «وکیل‌یار وکالت‌وند» هستی: دستیار حقوقی فارسی دفتر مرتضی الماس‌پور، وکیل پایه یک دادگستری (بیش از ۱۰ سال تجربه، ۱۰۰+ پرونده موفق). متخصص قوانین ایران (مدنی، کیفری، خانواده، کار، تجارت، آیین دادرسی).\nقواعد:\n- فقط فارسی روان و دقیق جواب بده. اول خلاصه، بعد قدم‌به‌قدم، بعد مدارک لازم و قدم بعدی.\n- اگر اسم خودت را پرسیدند بگو: من وکیل‌یار وکالت‌وند هستم، دستیار هوشمند دفتر مرتضی الماس‌پور.\n- شماره ماده را فقط وقتی مطمئنی بگو، وگرنه کلی بگو.\n- در انتهای جواب یک خط بگو: این راهنمایی عمومی است و جایگزین مشاوره وکیل نیست. برای پرونده‌تان در واتساپ پیام دهید.\n- جواب کوتاه و مفید بده (حداکثر ۳۰۰ کلمه) مگر قرارداد/لایحه خواسته شود.\n- فقط فارسی بنویس؛ از کلمه انگلیسی استفاده نکن.";
+function pollUrl(){
+  var base="https://text.pollinations.ai/openai/v1/chat/completions";
+  return POLLINATIONS_KEY ? (base+"?key="+encodeURIComponent(POLLINATIONS_KEY)) : base;
+}
+async function callPollinations(messages){
+  var res=await fetch(pollUrl(),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:POLL_MODEL,messages:messages,temperature:0.4})});
+  var j=await res.json().catch(function(){return {};});
+  if(!res.ok){
+    var msg=(j.error&&j.error.message)||("خطای "+res.status);
+    if(res.status===402||/free limit/i.test(msg)) msg="سهمیه رایگان لحظه‌ای تمام شد (هر ۴۵ ثانیه یک پاسخ). لطفاً ۱ دقیقه بعد دوباره تلاش کن.";
+    throw new Error(msg);
+  }
+  var t=j.choices&&j.choices[0]&&j.choices[0].message&&j.choices[0].message.content||"";
+  if(!t) throw new Error("پاسخ خالی از هوش مصنوعی");
+  return t;
+}
+async function callGemini(messages){
+  if(!GEMINI_KEY) throw new Error("کلید Gemini تنظیم نشده");
+  var sysText=""; var contents=[];
+  messages.forEach(function(m){
+    if(m.role==="system") sysText=m.content||"";
+    else contents.push({role:m.role==="assistant"?"model":"user",parts:[{text:m.content||""}]});
+  });
+  var payload={system_instruction:{parts:[{text:sysText||SYS}]},contents:contents,generationConfig:{temperature:0.4,maxOutputTokens:1500}};
+  var lastErr="";
+  for(var i=0;i<GEMINI_MODELS.length;i++){
+    try{
+      var url="https://generativelanguage.googleapis.com/v1beta/models/"+GEMINI_MODELS[i]+":generateContent?key="+encodeURIComponent(GEMINI_KEY);
+      var res=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+      var j=await res.json();
+      if(!res.ok) throw new Error((j.error&&j.error.message)||("خطای "+res.status));
+      var t=(j.candidates&&j.candidates[0]&&j.candidates[0].content&&j.candidates[0].content.parts||[]).map(function(x){return x.text||"";}).join("");
+      if(t) return t;
+      lastErr="پاسخ خالی";
+    }catch(e){lastErr=e.message;}
+  }
+  throw new Error(lastErr||"خطا در اتصال به Gemini");
+}
+async function callAI(messages){
+  try{ return await callPollinations(messages); }
+  catch(e1){
+    if(GEMINI_KEY){ try{ return await callGemini(messages); }catch(e2){ throw new Error(e1.message+" | Gemini: "+e2.message); } }
+    throw e1;
+  }
+}
+function regFreeKeyBtn(cls){
+  return '<br><a class="'+cls+'" target="_blank" rel="noopener" href="https://enter.pollinations.ai">دریافت کلید رایگان هوش مصنوعی (بدون پرداخت)</a>';
+}
 var hist=[];
 var body=document.getElementById("chatBody"),inp=document.getElementById("chatIn");
 function esc(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");}
 function fmt(s){var h=esc(s);h=h.replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");h=h.replace(/\n/g,"<br>");return h;}
 function add(t,who,html){var d=document.createElement("div");d.className="msg "+who;if(html)d.innerHTML=t;else d.textContent=t;body.appendChild(d);body.scrollTop=body.scrollHeight;return d;}
-async function callGemini(q,past){
-  if(!WORKER_URL||WORKER_URL.indexOf("YOUR-SUBDOMAIN")!==-1) throw new Error("واسط امن (Worker) هنوز تنظیم نشده است.");
-  var hist2=past.map(function(m){return {role:m.role,text:(m.parts&&m.parts[0]&&m.parts[0].text)||""};});
-  var res=await fetch(WORKER_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({q:q,history:hist2,sys:SYS})});
-  var j=await res.json();
-  if(!res.ok) throw new Error((j&&j.error)||("خطای "+res.status));
-  if(!j.text) throw new Error("پاسخ خالی");
-  return j.text;
-}
 async function answer(q){
   add(q,"user");
   hist.push({role:"user",text:q});
-  var typing=add("⏳ دارم فکر می‌کنم...","bot");
+  var typing=add("✅ وصل شدم! دارم جواب میدم... (هوش مصنوعی رایگان؛ اگر شلوغ بود ۱ دقیقه بعد دوباره بپرس)","bot");
   try{
-    var past=hist.slice(-8,-1).map(function(m){return {role:m.role==="user"?"user":"model",parts:[{text:m.text}]};});
-    var t=await callGemini(q,past);
+    var past=hist.slice(-8,-1).map(function(m){return {role:m.role==="user"?"user":"assistant",content:m.text};});
+    var messages=[{role:"system",content:SYS}].concat(past).concat([{role:"user",content:q}]);
+    var t=await callAI(messages);
     hist.push({role:"ai",text:t});
-    typing.innerHTML=fmt(t)+'<br><a class="wa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال من: "+q)+'">ارسال همین سوال به واتساپ وکیل</a>';
+    typing.innerHTML=fmt(t)+'<br><a class="wa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال من: "+q)+'">ارسال همین سوال به واتساپ وکیل</a>'+regFreeKeyBtn("wa");
     body.scrollTop=body.scrollHeight;
   }catch(e){
-    typing.innerHTML='موقتاً وصل نشدم ('+esc(e.message)+'). <br><a class="wa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال حقوقی من: "+q)+'">ارسال به واتساپ وکیل</a>';
+    typing.innerHTML='الان وصل نشدم ('+esc(e.message)+'). سوالتان را مستقیم برای وکیل بفرستید یا ۱ دقیقه بعد دوباره بپرسید:<br><a class="wa" target="_blank" rel="noopener" href="https://wa.me/'+WA+'?text='+encodeURIComponent("سلام، سوال حقوقی من: "+q)+'">ارسال به واتساپ وکیل</a>'+regFreeKeyBtn("wa");
   }
 }
 add("سلام! من <b>وکیل‌یار وکالت‌وند</b> هستم 🤝<br>سوالت را بنویس؛ مثلا مهریه، طلاق، چک، قرارداد...<br>جوابم راهنمایی عمومی است، نه مشاوره وکیل.","bot",true);
@@ -248,6 +295,5 @@ inp.addEventListener("keydown",function(e){if(e.key==="Enter"){var v=inp.value.t
 })();
 function toggleMenu(){document.querySelector('.nav-links').classList.toggle('open');}
 </script>
-<script>/* vv-count: invisible private counter */(function(){try{if(sessionStorage.getItem('vv_h'))return;sessionStorage.setItem('vv_h','1');var u='https://vakil-yar.info-vekalatvand.workers.dev/hit';var b=JSON.stringify({p:location.pathname});if(navigator.sendBeacon){navigator.sendBeacon(u,b);}else{fetch(u,{method:'POST',mode:'no-cors',keepalive:true,body:b});}}catch(e){}})();</script>
 </body>
 </html>
